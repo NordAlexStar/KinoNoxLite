@@ -1,8 +1,8 @@
 const KEY = 'kino-nox-lite-v1';
-const VERSION = '0.7.15';
+const VERSION = '0.7.16';
 const VAT = 0.21;
 const MAX_SEATS = 8;
-/* 0.7.3 (US-KN26-87): komisija par biļetes atcelšanu — 30 % no atcelto vietu cenas. */
+/* 0.7.3 (US-KN26-87): komisija par biļetes atcelšanu — 30 % no samaksātās summas par atceltajām vietām. */
 const CANCEL_FEE = 0.3;
 const OPERATOR_PASSWORD = 'op2026';
 /* KN26-BUG-12: блокировка после трёх неверных паролей — ровно на 24 часа (US-KN26-21). */
@@ -304,6 +304,10 @@ const I18N_LEX = {
    Likumi tiek apvilkti ar Unicode robežām, tāpēc \b šeit nav vajadzīgs. */
 const I18N_PHRASES = {
   ru: [
+    /* TD26-BUG-03: vesela teikuma likums ir PIRMS vārdu līmeņa likumiem — [/vietām/g] zemāk
+       citādi sadala teikumu pa daļām, un tulkojums paliek puslatviešu. */
+    [/Atceļot biļeti, tiek ieturēta komisija [\d.,]+ % no samaksātās summas par atceltajām vietām; atlikusī summa tiek atmaksāta\./g,
+      'При отмене билета удерживается комиссия 30 % от фактически оплаченной суммы за отменённые места; остаток возвращается.'],
     [/Šodien/g, 'Сегодня'], [/Rīt/g, 'Завтра'],
     [/Rezervācija spēkā/g, 'Бронь действует'],
     [/vienā pirkumā līdz/g, 'в одной покупке до'], [/vietām/g, 'мест'],
@@ -344,8 +348,6 @@ const I18N_PHRASES = {
     [/Fails nav derīgs[^\n]*/g, 'Файл не подходит — нужен .json, экспортированный из этого приложения.'],
     [/pārdotas biļetes/g, 'продано билетов'],
     [/Atceļot biļeti, tiek ieturēta komisija/g, 'При отмене билета удерживается комиссия'],
-    [/no atcelto vietu cenas; atlikusī summa tiek atmaksāta/g,
-      'от цены отменённых мест; остаток возвращается'],
     [/Atceltas visas vietas — biļete slēgta\. Atmaksāta summa/g,
       'Отменены все места — билет закрыт. Возвращено'],
     [/Atceltas vietas/g, 'Отменены места'], [/Atmaksāts/g, 'Возвращено'],
@@ -388,6 +390,9 @@ const I18N_PHRASES = {
     [/mācību vide/g, 'учебная среда']
   ],
   en: [
+    /* TD26-BUG-03: skat. piezīmi pie ru saraksta — teikums pirms vārdu likumiem. */
+    [/Atceļot biļeti, tiek ieturēta komisija [\d.,]+ % no samaksātās summas par atceltajām vietām; atlikusī summa tiek atmaksāta\./g,
+      'Cancelling a ticket charges a fee of 30 % of the amount actually paid for the cancelled seats; the rest is refunded.'],
     [/Šodien/g, 'Today'], [/Rīt/g, 'Tomorrow'],
     [/Rezervācija spēkā/g, 'Booking valid'],
     [/vienā pirkumā līdz/g, 'up to'], [/vietām/g, 'seats'],
@@ -425,8 +430,6 @@ const I18N_PHRASES = {
     [/Fails nav derīgs[^\n]*/g, 'The file is not valid — use a .json exported from this app.'],
     [/pārdotas biļetes/g, 'tickets sold'],
     [/Atceļot biļeti, tiek ieturēta komisija/g, 'Cancelling a ticket charges a fee of'],
-    [/no atcelto vietu cenas; atlikusī summa tiek atmaksāta/g,
-      'of the cancelled seats price; the rest is refunded'],
     [/Atceltas vietas/g, 'Cancelled seats'], [/Atmaksāts/g, 'Refunded'],
     [/Derīgās vietas/g, 'Valid seats'],
     [/Par atceltajām vietām atmaksāts/g, 'Refunded for cancelled seats'],
@@ -690,6 +693,38 @@ function migratePromos(map) {
 
 function isoDate(offset){const t=new Date();t.setDate(t.getDate()+offset);return t.toISOString().slice(0,10)}
 function todayISO(){return new Date().toISOString().slice(0,10)}
+/* TD26-BUG-02 (0.7.16): seansi dzīvo «šodienas» logā, bet glabātava pārraksta svaigo seed ar
+   iesaldētajiem datumiem. Tāpēc pēc pāris nedēļām filtrs «Šodien» rādīja 0 filmu, bet filmu
+   kartītēs bija palicis tikai «Pārdošana beigusies» par senu datumu. Tagad glabātava atceras savu
+   enkurdienu (rollDate) un pie katras atvēršanas visus seansus nobīda par nodzīvoto dienu skaitu —
+   visus kopā, lai seansi un jau nopirktās biļetes paliktu savstarpēji saskaņotas. */
+function localISO(d){
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function daysBetween(fromISO,toISO){
+  const a=new Date(fromISO+'T12:00:00'),b=new Date(toISO+'T12:00:00');
+  return Math.round((b-a)/86400000);
+}
+function rollScreenings(s){
+  const today=todayISO();
+  let anchor=s.rollDate||'';
+  if(!anchor){
+    /* vecāka glabātava enkuru nepazīst: tas ir pirmā seed seansa datums (id 1 — šodiena pirmajā atvēršanā) */
+    const first=(s.screenings||[]).find(x=>x.id===1);
+    anchor=first?first.date:today;
+  }
+  const delta=daysBetween(anchor,today);
+  if(delta!==0){
+    s.screenings=(s.screenings||[]).map(x=>{
+      const d=new Date(x.date+'T12:00:00');
+      if(isNaN(d)) return x;
+      d.setDate(d.getDate()+delta);
+      return {...x,date:localISO(d)};
+    });
+  }
+  if(delta!==0||s.rollDate!==today){s.rollDate=today;return true}
+  return false;
+}
 
 const seed = {
   movies: [
@@ -703,7 +738,9 @@ const seed = {
     {id:5,title:'Atgriešanās orbītā',genre:'Zinātniskā fantastika',year:2026,duration:126,age:'12+',language:'Angļu',subtitles:'Latviešu',director:'Ilze Muižniece',actors:'D. Osis, L. Caune',rating:7.4,trailer:false,price:9.5,accent:"url('assets/poster-atgriesanas-orbita.png')",description:'Mājas stacija klusē jau deviņus gadus. Kad atgriežas pēdējā ekspedīcija, apkalpe atklāj, ka laiks orbītā un uz Zemes rit dažādi.'},
     /* US-16.03: īsai filmai (mazāk par 60 min) ilguma formāts ir cits — bez šādas filmas
        formāta pirmo klasi nevarēja pārbaudīt vispār. */
-    {id:6,title:'Nakts maiņa',genre:'Dokumentālā',year:2026,duration:45,age:'7+',language:'Latviešu',subtitles:'Angļu',director:'Rūta Ķēniņa',actors:'–',rating:7.2,trailer:false,price:6.5,accent:"url('assets/poster-neona-pilseta.png')",description:'Īsfilma par nakts maiņas cilvēkiem: dispečeri, maiznieki, slimnīcas dežuranti.'}
+    /* TD26-BUG-01 (0.7.16): filmai bija tukša loma «Lomās: –», lai gan lietotne sola, ka filmas
+       kartīte rāda režisoru UN aktierus. Dokumentālajai īsfilmai tagad ir lomas. */
+    {id:6,title:'Nakts maiņa',genre:'Dokumentālā',year:2026,duration:45,age:'7+',language:'Latviešu',subtitles:'Angļu',director:'Rūta Ķēniņa',actors:'L. Kalniņa, P. Ozols',rating:7.2,trailer:false,price:6.5,accent:"url('assets/poster-neona-pilseta.png')",description:'Īsfilma par nakts maiņas cilvēkiem: dispečeri, maiznieki, slimnīcas dežuranti.'}
   ],
   screenings: [
     {id:1,movieId:1,date:isoDate(0),time:'18:30',hall:'Zāle 1',price:8.5},
@@ -769,6 +806,7 @@ function load(){
     const s={...clone(seed),...JSON.parse(lsGet(KEY))};
     let changed=migrateUsers(s.users);
     if(migratePromos(s.promos)) changed=true;
+    if(rollScreenings(s)) changed=true;
     if(changed) needsMigration=true;
     return s;
   }catch{return clone(seed)}
@@ -1174,7 +1212,7 @@ function ticket(){
   <p class="meta">Atzīmē vietas, kuras atcelt. Atmaksa tiks aprēķināta tikai par atzīmētajām; pārējās biļetes paliek derīgas.</p>
   <div class="form-grid">${o.seats.map(n=>`<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="cancel-seat" value="${n}" ${(view.cancelSeats||[]).includes(n)?'checked':''}> Vieta ${n} · ${money(o.unit)}</label>`).join('')}</div>
   <div class="form-actions"><button class="button danger" data-action="cancel-seats" data-id="${o.id}">Atcelt atzīmētās vietas</button></div></div>`:''}
-  ${cancellable?`<p class="meta">Atceļot biļeti, tiek ieturēta komisija ${Math.round(CANCEL_FEE*100)} % no atcelto vietu cenas; atlikusī summa tiek atmaksāta.</p>`:''}
+  ${cancellable?`<p class="meta">Atceļot biļeti, tiek ieturēta komisija ${Math.round(CANCEL_FEE*100)} % no samaksātās summas par atceltajām vietām; atlikusī summa tiek atmaksāta.</p>`:''}
   ${/* KN26-BUG-10: kad atcelšanas logs ir aizvērts, sistēma to PASKAIDRO — agrāk poga vienkārši
        pazuda, un cilvēks (arī testētājs) nevarēja atšķirt noteikumu no salauztas funkcijas. */''}
   ${s&&!o.cancelled&&!cancellable&&left<24*60*60*1000?`<p class="meta" id="cancel-closed">Atcelt biļeti vairs nevar: līdz seansam palicis mazāk par 24 h (biļetes noteikumi). Ja seanss tiek atcelts, sazinies ar kasi.</p>`:''}
@@ -1215,7 +1253,7 @@ function linkScreen(){
   return `<section><p class="eyebrow">Saite no e-pasta</p><h1 class="page-title">Digitālā biļete</h1>
   ${ticketCard(o)}
   ${o.cancelled?notice(`Biļete jau atcelta. Ieturēta komisija ${money(o.commission||0)}. Atmaksāta summa: ${money(o.refunded)}.`,'success')
-    :cancellable?`<p class="meta">Atceļot biļeti, tiek ieturēta komisija ${Math.round(CANCEL_FEE*100)} % no atcelto vietu cenas; atlikusī summa tiek atmaksāta.</p>
+    :cancellable?`<p class="meta">Atceļot biļeti, tiek ieturēta komisija ${Math.round(CANCEL_FEE*100)} % no samaksātās summas par atceltajām vietām; atlikusī summa tiek atmaksāta.</p>
     <div class="form-actions"><button class="button danger" data-action="cancel-order" data-id="${o.id}">Atcelt biļeti</button></div>`
     :notice('Atcelt nevar: līdz seansam ir mazāk nekā 24 stundas.','error')}
   <div class="form-actions"><button class="button secondary" data-action="print">Drukāt / saglabāt PDF</button><button class="button secondary" data-nav="catalog">Uz katalogu</button></div></section>`;
@@ -1465,7 +1503,7 @@ document.addEventListener('click',e=>{
   }
   if(b.dataset.action==='checkout')return checkout();
   if(b.dataset.action==='cancel-order-admin'){
-    /* KN26-BUG-08: отмена билета владельцем из панели — то же правило и та же формула, что у покупателя. */
+    /* KN26-BUG-08: отмена билета владельцем из панели — то же правило 24 ч, что и у покупателя. */
     const o=state.orders.find(x=>x.id===b.dataset.id);
     if(!o) return render();
     if(o.cancelled){view.notice='Šī biļete jau ir atcelta.';return render()}
@@ -1487,13 +1525,11 @@ document.addEventListener('click',e=>{
   }
   if(b.dataset.action==='cancel-order'){
     const o=state.orders.find(x=>x.id===b.dataset.id);
-    const s=screening(o.screeningId);
     o.cancelled=true;
-    /* Mīna Nr.4 paliek apzināti: parastajā atcelšanā atmaksa tiek rēķināta no seansa cenas,
-       nevis no samaksātās summas. Ja seansu jau atcēla kinoteātris, atgriežam apmaksāto summu.
-       0.7.3 (US-KN26-87): pircēja atcelšanā tiek ieturēta komisija CANCEL_FEE; kinoteātra atceltā
-       seansā komisijas nav — tā paliek pircēja tiesība uz pilnu atmaksu. */
-    const base=s?Math.round(s.price*o.seats.length*100)/100:o.total;
+    /* TD26-BUG-03 (0.7.16): atmaksas un komisijas bāze ir FAKTISKI samaksātā summa (pēc atlaides),
+       nevis seansa cena. Ja seansu jau atcēla kinoteātris, komisijas nav — paliek pilna atmaksa.
+       0.7.3 (US-KN26-87): pircēja atcelšanā tiek ieturēta komisija CANCEL_FEE. */
+    const base=o.total;
     const fee=o.screenCancelled?0:Math.round(base*CANCEL_FEE*100)/100;
     const add=Math.round((base-fee)*100)/100;
     o.commission=Math.round(((o.commission||0)+fee)*100)/100;
@@ -1507,7 +1543,7 @@ document.addEventListener('click',e=>{
     const s=screening(o.screeningId);
     const picked=(view.cancelSeats||[]).filter(n=>o.seats.includes(n));
     if(!picked.length){view.notice='Atzīmējiet vismaz vienu vietu, ko atcelt.';return render()}
-    const base=s?Math.round(s.price*picked.length*100)/100:0;   // tā pati formula kā pilnajā atcelšanā
+    const base=s?Math.round(s.price*picked.length*100)/100:0;   /* daļējā atcelšanā — no atcelto vietu seansa cenas */
     const fee=o.screenCancelled?0:Math.round(base*CANCEL_FEE*100)/100;
     const refund=Math.round((base-fee)*100)/100;
     o.commission=Math.round(((o.commission||0)+fee)*100)/100;

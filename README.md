@@ -2,7 +2,7 @@
 
 Statiskā PB7 mācību lietotne. Atveriet `index.html` pārlūkā: nav vajadzīgs .NET, datubāze, internets vai serveris. Vietējā mapē `assets/` atrodas kino zāles un filmu plakātu attēli.
 
-**Versija 0.7.15**
+**Versija 0.7.16**
 
 ## Kas ir lokāls
 
@@ -23,6 +23,11 @@ Statiskā PB7 mācību lietotne. Atveriet `index.html` pārlūkā: nav vajadzīg
 - biļetes atcelšana (ne vēlāk kā 24 h pirms seansa) un naudas atmaksa;
 - **0.7.3 — komisija par atcelšanu 30 %** (US-KN26-87): pircēja atcelšanā tiek ieturēta komisija 30 % no atcelto vietu cenas, atlikusī summa tiek atmaksāta; komisija redzama biļetē un paziņojumā, atsevišķi par daļēju atcelšanu. Ja seansu atcēla kinoteātris, komisijas nav — paliek pilna atmaksa;
 - **biļetes atcelšana ar saiti no (simulētā) e-pasta**: biļetē ir poga, kas parāda saiti ar biļetes tokenu;
+- **0.7.16 — trīs klases defekti laboti** (TD26-BUG-01/02/03): filmai «Nakts maiņa» tagad ir lomas
+  (agrāk «Lomās: –»); seansi vairs neiesalst — glabātava atceras enkurdienu (`rollDate`) un pie katras
+  atvēršanas nobīda seansus līdz šodienai, tāpēc filtrs «Šodien» atkal rāda filmas (agrāk pēc pāris
+  nedēļām — «0 filmas» un tikai «Pārdošana beigusies»); atceļot biļeti no biļetes lapas, komisija 30 %
+  un atmaksa tiek rēķināta no **faktiski samaksātās summas** (ar atlaidi), nevis no seansa cenas;
 - **0.7.15 — konts tiek bloķēts pēc TRĪS nepareiziem paroles mēģinājumiem, uz 24 stundām** (KN26-BUG-12,
   US-KN26-21): agrāk bloķēšana iestājās tikai pēc ceturtā mēģinājuma un bija bez termiņa. Tagad pēc
   24 stundām konts atslēdzas pats, un divi nepareizi mēģinājumi joprojām neko nebloķē;
